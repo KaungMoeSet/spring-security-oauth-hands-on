@@ -1,8 +1,6 @@
 package org.springsecurity.oauth.handson.service.impl;
 
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClient;
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClientService;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
@@ -16,8 +14,6 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class AuthServiceImpl implements AuthService {
-	private static final Logger logger = LoggerFactory.getLogger(AuthServiceImpl.class);
-
 	private final OAuth2AuthorizedClientService authorizedClientService;
 
     @Override
@@ -25,7 +21,6 @@ public class AuthServiceImpl implements AuthService {
         if (user == null) {
             return Map.of("error", "No OIDC user available");
         }
-        logger.info("User: {}", user);
         return Map.of(
                 "id_token_value", user.getIdToken().getTokenValue(),
                 "claims", user.getIdToken().getClaims()
@@ -37,10 +32,8 @@ public class AuthServiceImpl implements AuthService {
         if (authenticationToken == null) {
             return Map.of("error", "No authentication available");
         }
-        logger.info("authentication: {}", authenticationToken);
         String registrationId = authenticationToken.getAuthorizedClientRegistrationId();
         String authName =  authenticationToken.getName();
-        logger.info("registrationId: {}", registrationId);
         OAuth2AuthorizedClient client = authorizedClientService.loadAuthorizedClient(
                 registrationId,
                 authName
