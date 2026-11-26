@@ -4,13 +4,11 @@ server:
   port: 8081
   servlet:
     contextPath: /security-sys
-  lifecycle:
-    timeout-per-shutdown-phase: "60s"
-  tomcat:
-    threads.max: 500
+
 logging:
   level:
     root: INFO
+
 spring:
   application:
     name: spring-security-oauth-hands-on
@@ -47,3 +45,11 @@ spring:
         trusted-issuers:
           - https://accounts.google.com
           - https://token.actions.githubusercontent.com
+
+app:
+  oauth2:
+    profile-attributes:
+      github:
+        email: email
+        full-name: name
+        picture-url: avatar_url

@@ -1,11 +1,11 @@
 # Spring Security OAuth Hands-On
 
-A Spring Boot sample application for browser-based OAuth 2.0/OIDC login and JWT-protected API access. It demonstrates Google OIDC login, GitHub OAuth 2.0 login, JWT validation against multiple trusted issuers, and persistence of user profiles from both providers in MongoDB.
+A Spring Boot sample application for browser-based OAuth 2.0/OIDC login and JWT-protected API access. It demonstrates Google OIDC login, configuration-driven OAuth 2.0 login providers, JWT validation against multiple trusted issuers, and persistence of login profiles in MongoDB.
 
 ## What it includes
 
-- **OAuth2 client:** Google (OpenID Connect) and GitHub login.
-- **Provider user handling:** Google OIDC and GitHub OAuth2 profiles are created or updated in MongoDB after login.
+- **OAuth2 client:** Google (OpenID Connect) and OAuth 2.0 providers such as GitHub; additional OAuth 2.0 providers can be configured without provider-specific Java code.
+- **Provider user handling:** login profiles are mapped from provider claims/attributes and created or updated in MongoDB.
 - **OAuth2 resource server:** Bearer JWTs from configured trusted issuers are validated.
 - **Health probes:** Spring Boot Actuator liveness and readiness endpoints.
 - **Redis configuration:** Redis connection settings and the Spring Data Redis dependency are included; the application does not currently implement a Redis-backed feature.
@@ -18,10 +18,10 @@ The application is a single Spring Boot service. The main packages are:
 |---|---|
 | `config` | Spring Security filter chain and route protection |
 | `controller` | HTTP endpoints for browser login results and bearer-token inspection |
-| `service` / `service.impl` | Authentication responses, provider profile mapping, and account upsert |
+| `service` / `service.impl` | Authentication responses, configurable OAuth2 profile mapping, and account upsert |
 | `dto` | Provider profile and token response data |
 | `entity`, `repository`, `enums` | MongoDB user document, repository, and application roles |
-| `properties` | Trusted JWT issuer configuration |
+| `properties` | Trusted JWT issuer and OAuth2 profile-mapping configuration |
 
 ### Google OIDC login
 
@@ -53,14 +53,16 @@ sequenceDiagram
 
 ### GitHub OAuth 2.0 login
 
-GitHub is configured as OAuth 2.0, not OIDC. It returns an access token and user-info response, but no OIDC ID token. `GitHubOAuth2UserService` extends Spring Security's default OAuth2 user service, maps GitHub's `id`, `email`, `name`, and `avatar_url` attributes into the shared profile DTO, then upserts the profile in MongoDB. GitHub may return `email` as `null` when the account does not expose a public email through the configured user-info endpoint.
+GitHub is configured as OAuth 2.0, not OIDC. It returns an access token and user-info response, but no OIDC ID token. `OAuth2UserService` extends Spring Security's default OAuth2 user service and reads each provider's attribute mapping from `app.oauth2.profile-attributes` in `application.yaml`. It maps GitHub's `id`, `email`, `name`, and `avatar_url` attributes into the shared profile DTO, then upserts the profile in MongoDB. GitHub may return `email` as `null` when the account does not expose a public email through the configured user-info endpoint.
+
+For OAuth 2.0 providers that return a user-info JSON response, adding another provider (for example Facebook) requires configuration only: add its client registration and provider endpoints under `spring.security.oauth2.client`, then map its user-info fields under `app.oauth2.profile-attributes`. Set `user-name-attribute` to the stable provider account ID; it becomes the MongoDB identity key together with the registration ID. Profile field paths can use dot notation for nested JSON objects, such as Facebook's `picture.data.url`. The provider must offer an OAuth2-compatible authorization-code and user-info flow; provider-specific protocol extensions may require code changes.
 
 ```mermaid
 sequenceDiagram
     actor Browser
     participant App as Spring Boot app
     participant GitHub
-    participant OAuth2 as GitHubOAuth2UserService
+    participant OAuth2 as ConfigurableOAuth2UserService
     participant Mongo as MongoDB
     Browser->>App: GET /oauth2/authorization/github
     App->>GitHub: Redirect to authorize
@@ -99,11 +101,11 @@ The example endpoint returns token material for learning. The configured issuer 
 - Maven 3.9+ (optional when using the included Maven Wrapper)
 - Docker and Docker Compose (for containerized runs and/or Redis)
 - A Google OAuth client and/or a GitHub OAuth App
-- A MongoDB instance for persisting Google and GitHub user profiles after login
+- A MongoDB instance for persisting login profiles after login
 
 ## Configure OAuth providers
 
-Register the following callback URLs with each provider:
+Register each callback URL with its provider. Spring Security's default callback pattern uses the registration ID:
 
 | Provider | Callback URL |
 |---|---|
@@ -111,6 +113,42 @@ Register the following callback URLs with each provider:
 | GitHub | `http://localhost:8081/security-sys/login/oauth2/code/github` |
 
 Set the corresponding client ID and secret in the environment. Google is configured for `openid`, `profile`, and `email`; GitHub is configured for `read:user` and `user:email`. The GitHub registration is OAuth 2.0 (not OIDC), so it does not provide an ID token.
+
+### Adding an OAuth 2.0 provider with configuration only
+
+For a provider such as Facebook, add a registration/provider entry and a profile attribute mapping. This example shows the configuration shape; replace the Graph API version and endpoints with the values supported by your provider app:
+
+```yaml
+spring:
+  security:
+    oauth2:
+      client:
+        registration:
+          facebook:
+            provider: facebook
+            client-id: ${FACEBOOK_CLIENT_ID:}
+            client-secret: ${FACEBOOK_CLIENT_SECRET:}
+            client-authentication-method: client_secret_post
+            authorization-grant-type: authorization_code
+            redirect-uri: "{baseUrl}/login/oauth2/code/{registrationId}"
+            scope: email, public_profile
+        provider:
+          facebook:
+            authorization-uri: https://www.facebook.com/v<version>/dialog/oauth
+            token-uri: https://graph.facebook.com/v<version>/oauth/access_token
+            user-info-uri: https://graph.facebook.com/me?fields=id,name,email,picture
+            user-name-attribute: id
+
+app:
+  oauth2:
+    profile-attributes:
+      facebook:
+        email: email
+        full-name: name
+        picture-url: picture.data.url
+```
+
+The provider's `user-name-attribute` is required and must identify the account consistently. The `email`, `full-name`, and `picture-url` mapping paths are optional; leave one out if that field is unavailable. Credentials belong in environment variables, not YAML. After adding this configuration and registering the callback URL, start login at `/oauth2/authorization/facebook`.
 
 ## Configuration
 
@@ -121,6 +159,8 @@ GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 GITHUB_CLIENT_ID=
 GITHUB_CLIENT_SECRET=
+FACEBOOK_CLIENT_ID=
+FACEBOOK_CLIENT_SECRET=
 MONGODB_URI=mongodb://host.docker.internal:27017/kyc
 MONGODB_DATABASE=kyc
 REDIS_HOST=redis-stack
@@ -214,7 +254,7 @@ After a successful login, the application redirects to `/web/current-client` and
 - **OAuth callback errors:** confirm the provider callback URL exactly matches the table above, and check that the client ID and secret are set in the process environment.
 - **MongoDB connection errors during login:** verify the URI is reachable from the app's network. Profile persistence is performed as part of the OIDC or OAuth2 user-service flow.
 - **JWT request rejected:** verify the bearer token's issuer matches one of the configured trusted issuers. This sample does not configure audience validation.
-- **Follow the flow in code:** start with `SecurityConfig`, then follow Google through `OidcLoginUserService` or GitHub through `GitHubOAuth2UserService`; both use `UserAccountServiceImpl` and `UserAccountRepository` for persistence.
+- **Follow the flow in code:** start with `SecurityConfig`; Google uses `OidcLoginUserService`, while non-OIDC providers use `OAuth2UserService` and its `OAuth2ProfileProperties` mappings. Both paths use `UserAccountServiceImpl` and `UserAccountRepository` for persistence.
 - **Dependency versions:** Spring Boot's parent POM manages Spring dependencies, including `spring-security-test`; only override a managed version when deliberately testing a different compatible version.
 
 ## Endpoints

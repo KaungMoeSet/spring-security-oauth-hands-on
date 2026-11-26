@@ -17,8 +17,8 @@ WORKDIR /app
 
 COPY --from=build /app/target/*.jar app.jar
 
-RUN addgroup -S app && adduser -S app -G app
-USER app
+RUN addgroup -S appuser && adduser -S appuser -G appuser
+USER appuser
 
 EXPOSE 8081
 
